@@ -49,6 +49,8 @@ ol li{margin-bottom:4px}
 .log li:first-child{border-top:0}
 .log time{flex:none;width:54px;font-variant-numeric:tabular-nums}
 .log .err{color:var(--bad)}
+.short{font:700 40px/1.1 ui-monospace,Menlo,monospace;letter-spacing:.08em;text-align:center;color:var(--sun2)!important;background:#0f1126;border:1px solid var(--line);border-radius:14px;padding:18px 8px;margin:4px 0 8px!important}
+details summary{color:var(--mute);font-size:14px;cursor:pointer;padding:6px 0}
 .hidden{display:none!important}
 .warn{color:var(--sun2);font-size:14px}
 </style>
@@ -79,10 +81,14 @@ ol li{margin-bottom:4px}
       <ol>
         <li>On their Mac, click the alarm icon in the menu bar.</li>
         <li>Choose <b>Pair with controller…</b></li>
-        <li>Paste this code:</li>
+        <li>Type this code and click <b>Pair</b>:</li>
       </ol>
-      <p class="code" id="pairCode"></p>
-      <button class="big alt" data-copy="pairCode" style="width:100%">Copy pairing code</button>
+      <p class="short" id="shortCode">…</p>
+      <p id="shortNote">Works for 12 hours. Open this screen again for a new one.</p>
+      <details><summary>Long code (if the short one doesn't work)</summary>
+        <p class="code" id="pairCode" style="margin-top:10px"></p>
+        <button class="big alt" data-copy="pairCode" style="width:100%">Copy long code</button>
+      </details>
     </div>
     <div class="card">
       <h2>Back up your key</h2>
@@ -140,8 +146,26 @@ const backupCode = () => `WAKELINE-KEY.${st.topic}.${b64u(enc.encode(JSON.string
 function show(view){
   for (const v of ['setup','pairing','remote']) $(v).classList.toggle('hidden', v !== view);
   $('settingsBtn').classList.toggle('hidden', view !== 'remote');
-  if (view === 'pairing'){ $('pairCode').textContent = pairCode(); $('backupCode').textContent = backupCode(); }
+  if (view === 'pairing'){ $('pairCode').textContent = pairCode(); $('backupCode').textContent = backupCode(); publishShort(); }
   if (view === 'remote') connect();
+}
+
+// ---------- short pairing code ----------
+// The long code (channel + public key) is parked on the relay under a random 8-character
+// code for 12 hours. The Mac looks it up by that code. Only the public key is shared.
+async function publishShort(){
+  const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', r = crypto.getRandomValues(new Uint8Array(8));
+  const code = [...r].map(x => A[x % A.length]).join('');
+  $('shortCode').textContent = '…'; $('shortNote').textContent = 'Making a code…';
+  try {
+    const res = await fetch(`${RELAY}/wlpair-${code}`, {method:'POST', body: pairCode()});
+    if (!res.ok) throw new Error(res.status);
+    $('shortCode').textContent = code.slice(0,4) + '-' + code.slice(4);
+    $('shortNote').textContent = 'Works for 12 hours. Open this screen again for a new one.';
+  } catch {
+    $('shortCode').textContent = '—';
+    $('shortNote').textContent = 'Couldn\'t reach the relay. Check your connection, or use the long code below.';
+  }
 }
 
 // ---------- activity log ----------
