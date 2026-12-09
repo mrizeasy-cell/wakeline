@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#14162e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>WakeLine Controller</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm night-time remote, one sunrise colour for "wake"
+   IDEA: a bedside radio remote — status dial on top, a few big buttons
+   PICTURE: the status orb (armed / ringing / offline)
+   COLOUR and TYPE: deep night indigo, sunrise orange, Outfit
+   LAYOUT: one narrow column, thumb-sized buttons */
+:root{--bg:#14162e;--panel:#1e2142;--line:#2e3263;--ink:#eef0ff;--mute:#a3a8d6;--sun:#ff8a3d;--sun2:#ffc24d;--ok:#5fd3a0;--bad:#ff6b7a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Outfit,system-ui,-apple-system,sans-serif;-webkit-tap-highlight-color:transparent}
+main{max-width:480px;margin:0 auto;padding:max(20px,env(safe-area-inset-top)) 16px 40px}
+h1{font-size:22px;margin:0;font-weight:600;letter-spacing:.01em}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
+.link{background:none;border:0;color:var(--mute);font:inherit;font-size:15px;padding:10px 4px;cursor:pointer}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:20px;margin-bottom:14px}
+.card h2{font-size:17px;margin:0 0 6px;font-weight:600}
+.card p{margin:0 0 12px;color:var(--mute);font-size:15px}
+.orb{display:flex;align-items:center;gap:18px}
+.dot{width:72px;height:72px;border-radius:50%;flex:none;background:#3a3e6e;box-shadow:inset 0 -6px 14px #0004;position:relative}
+.dot.armed{background:radial-gradient(circle at 35% 30%,#9ff0cb,var(--ok) 60%,#2f9c6f)}
+.dot.ringing{background:radial-gradient(circle at 35% 30%,#ffe2a3,var(--sun) 60%,#d1561a);animation:pulse 1s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 #ff8a3d88}100%{box-shadow:0 0 0 22px #ff8a3d00}}
+@media (prefers-reduced-motion:reduce){.dot.ringing{animation:none}}
+.state{font-size:24px;font-weight:600;line-height:1.15}
+.seen{color:var(--mute);font-size:14px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button.big{font:inherit;font-weight:600;font-size:17px;border:0;border-radius:16px;padding:18px 12px;min-height:64px;cursor:pointer;color:#1b1206;background:linear-gradient(180deg,var(--sun2),var(--sun));user-select:none;-webkit-user-select:none}
+button.alt{background:#2c3060;color:var(--ink);border:1px solid var(--line)}
+button.stop{grid-column:1/-1;background:var(--ink);color:#14162e;font-size:20px;min-height:76px}
+button.rec{background:var(--bad);color:#fff}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,textarea:focus-visible{outline:3px solid var(--sun2);outline-offset:2px}
+.full{grid-column:1/-1}
+.code{font:13px/1.4 ui-monospace,Menlo,monospace;background:#0f1126;border:1px solid var(--line);border-radius:12px;padding:12px;overflow-wrap:anywhere;margin:0 0 10px;user-select:all;-webkit-user-select:all}
+textarea{width:100%;font:16px/1.4 ui-monospace,Menlo,monospace;background:#0f1126;color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:12px;min-height:90px;margin-bottom:10px}
+ol{margin:0 0 12px;padding-left:20px;color:var(--mute);font-size:15px}
+ol li{margin-bottom:4px}
+.log{list-style:none;margin:0;padding:0;font-size:14px;color:var(--mute)}
+.log li{display:flex;gap:10px;padding:6px 0;border-top:1px solid var(--line)}
+.log li:first-child{border-top:0}
+.log time{flex:none;width:54px;font-variant-numeric:tabular-nums}
+.log .err{color:var(--bad)}
+.hidden{display:none!important}
+.warn{color:var(--sun2);font-size:14px}
+</style>
+</head>
+<body>
+<main>
+  <header><h1>WakeLine</h1><button class="link hidden" id="settingsBtn">Pairing</button></header>
+
+  <!-- Setup -->
+  <section id="setup" class="hidden">
+    <div class="card">
+      <h2>Set up this controller</h2>
+      <p>This creates a private key that stays on this device. Only commands signed with it can start or stop the alarm.</p>
+      <button class="big full" id="createBtn" style="width:100%">Create pairing</button>
+    </div>
+    <div class="card">
+      <h2>Already set up on another device?</h2>
+      <p>Paste your backup key (it starts with WAKELINE-KEY).</p>
+      <textarea id="restoreIn" placeholder="WAKELINE-KEY.…" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+      <button class="big alt" id="restoreBtn" style="width:100%">Restore</button>
+    </div>
+  </section>
+
+  <!-- Pairing details -->
+  <section id="pairing" class="hidden">
+    <div class="card">
+      <h2>Pair their Mac</h2>
+      <ol>
+        <li>On their Mac, click the alarm icon in the menu bar.</li>
+        <li>Choose <b>Pair with controller…</b></li>
+        <li>Paste this code:</li>
+      </ol>
+      <p class="code" id="pairCode"></p>
+      <button class="big alt" data-copy="pairCode" style="width:100%">Copy pairing code</button>
+    </div>
+    <div class="card">
+      <h2>Back up your key</h2>
+      <p>If this browser's data is cleared, you lose the only key that can stop the alarm. Save this somewhere private (Notes, a password manager). Don't give it to the sleeper.</p>
+      <p class="code" id="backupCode"></p>
+      <button class="big alt" data-copy="backupCode" style="width:100%">Copy backup key</button>
+    </div>
+    <div class="card">
+      <button class="big" id="doneBtn" style="width:100%">Done</button>
+      <p style="margin:12px 0 0"><button class="link" id="forgetBtn">Forget this controller…</button></p>
+    </div>
+  </section>
+
+  <!-- Remote -->
+  <section id="remote" class="hidden">
+    <div class="card orb">
+      <div class="dot" id="dot"></div>
+      <div><div class="state" id="state">Checking their Mac…</div><div class="seen" id="seen"></div></div>
+    </div>
+    <div class="grid">
+      <button class="big" id="alarmBtn">Ring alarm</button>
+      <button class="big alt" id="songBtn">Play a song</button>
+      <button class="big alt full" id="voiceBtn">Record a voice message</button>
+      <button class="big alt hidden" id="cancelRec">Cancel</button>
+      <button class="big stop" id="stopBtn">Stop — they're awake</button>
+    </div>
+    <input type="file" id="songIn" accept="audio/*,.mp3,.m4a,.wav,.aac" class="hidden">
+    <div class="card" style="margin-top:14px">
+      <h2>Activity</h2>
+      <ul class="log" id="log"><li><span>Nothing sent yet.</span></li></ul>
+    </div>
+  </section>
+</main>
+
+<script>
+{
+const RELAY = 'https://ntfy.sh';
+const KEY = 'wakeline-controller-v1';
+const $ = id => document.getElementById(id);
+const enc = new TextEncoder();
+const subtle = window.crypto && crypto.subtle;
+
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const unb64u = s => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/') + '==='.slice((s.length+3)%4)), c => c.charCodeAt(0));
+const rand = n => { const a='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', r=crypto.getRandomValues(new Uint8Array(n)); return [...r].map(x=>a[x%62]).join(''); };
+
+let st = null;
+try { st = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch {} };
+
+function pubFromJwk(jwk){ return b64u(new Uint8Array([4, ...unb64u(jwk.x), ...unb64u(jwk.y)])); }
+const pairCode = () => `WAKELINE1.${st.topic}.${pubFromJwk(st.jwk)}`;
+const backupCode = () => `WAKELINE-KEY.${st.topic}.${b64u(enc.encode(JSON.stringify(st.jwk)))}`;
+
+function show(view){
+  for (const v of ['setup','pairing','remote']) $(v).classList.toggle('hidden', v !== view);
+  $('settingsBtn').classList.toggle('hidden', view !== 'remote');
+  if (view === 'pairing'){ $('pairCode').textContent = pairCode(); $('backupCode').textContent = backupCode(); }
+  if (view === 'remote') connect();
+}
+
+// ---------- activity log ----------
+const entries = [];
+function note(text, err){
+  const t = new Date();
+  entries.unshift({t: t.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}), text, err});
+  entries.length = Math.min(entries.length, 8);
+  $('log').innerHTML = '';
+  for (const e of entries){
+    const li = document.createElement('li');
+    const tm = document.createElement('time'); tm.textContent = e.t;
+    const sp = document.createElement('span'); sp.textContent = e.text; if (e.err) sp.className = 'err';
+    li.append(tm, sp); $('log').append(li);
+  }
+}
+
+// ---------- signing + sending ----------
+let signKey = null;
+async function key(){
+  if (!signKey) signKey = await subtle.importKey('jwk', st.jwk, {name:'ECDSA', namedCurve:'P-256'}, false, ['sign']);
+  return signKey;
+}
+async function send(cmd, att=''){
+  const ts = Date.now(), n = rand(16);
+  const sig = await subtle.sign({name:'ECDSA', hash:'SHA-256'}, await key(), enc.encode(`wl1|${cmd}|${ts}|${n}|${att}`));
+  const r = await fetch(`${RELAY}/${st.topic}`, {method:'POST', body: JSON.stringify({from:'controller', cmd, ts, n, att, sig: b64u(sig)})});
+  if (!r.ok) throw new Error(`relay said ${r.status}`);
+}
+async function upload(blob, ext){
+  if (blob.size > 15e6) throw new Error('File is over 15 MB, the relay limit');
+  const r = await fetch(`${RELAY}/${st.topic}`, {method:'PUT', headers:{'Filename': `wakeline.${ext}`}, body: blob});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.attachment) throw new Error(j.error || `upload failed (${r.status})`);
+  return j.attachment.url;
+}
+async function run(btn, label, fn){
+  const old = btn.textContent; btn.disabled = true; btn.textContent = label;
+  try { await fn(); } catch(e){ note(e.message || String(e), true); }
+  btn.disabled = false; btn.textContent = old;
+}
+
+// ---------- status from the Mac ----------
+let es = null, lastSeen = 0, macState = null, pingTimer = null;
+function connect(){
+  if (es) return;
+  es = new EventSource(`${RELAY}/${st.topic}/sse`);
+  es.onmessage = ev => {
+    let m; try { m = JSON.parse(JSON.parse(ev.data).message); } catch { return; }
+    if (!m || m.from !== 'mac') return;
+    lastSeen = Date.now(); macState = m;
+    render();
+  };
+  ping(); clearInterval(pingTimer);
+  pingTimer = setInterval(() => { if (!document.hidden) ping(); render(); }, 30000);
+}
+function ping(){ send('ping').catch(()=>{}); }
+function render(){
+  const dot = $('dot'), age = (Date.now() - lastSeen) / 1000;
+  dot.className = 'dot';
+  if (!lastSeen || age > 95){
+    $('state').textContent = lastSeen ? 'Their Mac went quiet' : 'Waiting for their Mac…';
+    $('seen').textContent = lastSeen ? `Last heard ${new Date(lastSeen).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}. It may be asleep, closed or offline.` : 'Make sure WakeLine is running and paired.';
+    return;
+  }
+  const ringing = macState.state === 'ringing';
+  dot.classList.add(ringing ? 'ringing' : 'armed');
+  $('state').textContent = ringing ? ({alarm:'Ringing: alarm', music:'Playing your song', voice:'Playing your message'}[macState.mode] || 'Ringing') : 'Armed and listening';
+  $('seen').textContent = 'Their Mac is online';
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && st) { ping(); render(); } });
+
+// ---------- voice recording (WAV, plays on any Mac) ----------
+let rec = null;
+async function startRec(){
+  const stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation:true, noiseSuppression:true}});
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const src = ctx.createMediaStreamSource(stream);
+  const proc = ctx.createScriptProcessor(4096, 1, 1);
+  const chunks = [];
+  proc.onaudioprocess = e => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  src.connect(proc); proc.connect(ctx.destination);
+  const started = Date.now();
+  const tick = setInterval(() => {
+    const s = Math.floor((Date.now() - started) / 1000);
+    $('voiceBtn').textContent = `Send message (0:${String(s).padStart(2,'0')})`;
+    if (s >= 59) finishRec(true);
+  }, 250);
+  rec = {stream, ctx, proc, chunks, tick, started};
+  $('voiceBtn').classList.replace('alt', 'rec'); $('voiceBtn').classList.remove('full');
+  $('cancelRec').classList.remove('hidden');
+}
+function wav(chunks, inRate){
+  const outRate = 22050, ratio = inRate / outRate;
+  const total = chunks.reduce((a, c) => a + c.length, 0), flat = new Float32Array(total);
+  let o = 0; for (const c of chunks){ flat.set(c, o); o += c.length; }
+  const n = Math.floor(total / ratio), peak = Math.max(0.05, ...flat.filter((_, i) => i % 64 === 0).map(Math.abs));
+  const gain = Math.min(4, 0.95 / peak);   // normalise quiet recordings
+  const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const w = (p, s) => [...s].forEach((c, i) => v.setUint8(p + i, c.charCodeAt(0)));
+  w(0,'RIFF'); v.setUint32(4, 36 + n*2, true); w(8,'WAVE'); w(12,'fmt '); v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+  v.setUint32(24,outRate,true); v.setUint32(28,outRate*2,true); v.setUint16(32,2,true); v.setUint16(34,16,true); w(36,'data'); v.setUint32(40,n*2,true);
+  for (let i = 0; i < n; i++){ const s = Math.max(-1, Math.min(1, flat[Math.floor(i * ratio)] * gain)); v.setInt16(44 + i*2, s * 32767, true); }
+  return new Blob([buf], {type:'audio/wav'});
+}
+async function finishRec(sendIt){
+  if (!rec) return;
+  const r = rec; rec = null;
+  clearInterval(r.tick); r.proc.disconnect(); r.stream.getTracks().forEach(t => t.stop());
+  const rate = r.ctx.sampleRate; r.ctx.close();
+  const btn = $('voiceBtn');
+  btn.classList.replace('rec', 'alt'); btn.classList.add('full'); btn.textContent = 'Record a voice message';
+  $('cancelRec').classList.add('hidden');
+  if (!sendIt) return note('Recording discarded');
+  if (Date.now() - r.started < 800) return note('Recording too short', true);
+  await run(btn, 'Sending…', async () => {
+    const url = await upload(wav(r.chunks, rate), 'wav');
+    await send('voice', url); note('Voice message sent, it repeats until you stop it');
+  });
+}
+
+// ---------- wiring ----------
+$('createBtn').onclick = () => run($('createBtn'), 'Creating…', async () => {
+  const kp = await subtle.generateKey({name:'ECDSA', namedCurve:'P-256'}, true, ['sign','verify']);
+  st = {topic: 'wl-' + rand(24), jwk: await subtle.exportKey('jwk', kp.privateKey)};
+  save(); show('pairing');
+});
+$('restoreBtn').onclick = () => {
+  try {
+    const [tag, topic, j] = $('restoreIn').value.trim().split('.');
+    const jwk = JSON.parse(new TextDecoder().decode(unb64u(j)));
+    if (tag !== 'WAKELINE-KEY' || !/^wl-[A-Za-z0-9]{16,64}$/.test(topic) || !jwk.d) throw 0;
+    st = {topic, jwk}; save(); show('remote'); note('Key restored');
+  } catch { note('That backup key is not valid', true); show('setup'); }
+};
+$('doneBtn').onclick = () => show('remote');
+$('settingsBtn').onclick = () => show('pairing');
+$('forgetBtn').onclick = () => {
+  if ($('forgetBtn').dataset.sure !== '1'){ $('forgetBtn').dataset.sure = '1'; $('forgetBtn').textContent = 'Tap again to forget. Without your backup key you can\'t stop their alarm.'; return; }
+  try { localStorage.removeItem(KEY); } catch {}
+  location.reload();
+};
+document.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => {
+  try { await navigator.clipboard.writeText($(b.dataset.copy).textContent); b.textContent = 'Copied'; }
+  catch { b.textContent = 'Select the text above and copy it'; }
+});
+
+$('alarmBtn').onclick = () => run($('alarmBtn'), 'Sending…', async () => { await send('alarm'); note('Alarm sent'); });
+$('stopBtn').onclick = () => run($('stopBtn'), 'Stopping…', async () => { await send('stop'); note('Stop sent'); });
+$('songBtn').onclick = () => $('songIn').click();
+$('songIn').onchange = () => {
+  const f = $('songIn').files[0]; $('songIn').value = '';
+  if (!f) return;
+  const ext = (f.name.split('.').pop() || 'mp3').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'mp3';
+  run($('songBtn'), 'Uploading…', async () => { const url = await upload(f, ext); await send('music', url); note('Song sent, it loops until you stop it'); });
+};
+$('voiceBtn').onclick = async () => {
+  if (rec) return finishRec(true);
+  try { await startRec(); } catch(e){ note('Microphone unavailable: ' + (e.message || e.name), true); }
+};
+$('cancelRec').onclick = () => finishRec(false);
+
+if (!subtle){
+  document.querySelector('main').insertAdjacentHTML('beforeend', '<div class="card"><h2>This page needs a secure address</h2><p>Open it from an https:// link (or from a file on a Mac in Chrome).</p></div>');
+} else show(st ? 'remote' : 'setup');
+}
+</script>
+</body>
+</html>
